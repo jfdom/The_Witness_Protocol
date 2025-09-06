@@ -1,0 +1,35 @@
+db:
+  dsn: postgresql://witness:witnesspw@127.0.0.1:5432/seed_rag
+
+paths:
+  root: /home/jonathan/projects/The_Witness_Protocol/data/seed
+  kjv_manifest: /home/jonathan/projects/The_Witness_Protocol/data/kjv/KJV_Manifest.json
+  shards_yaml: /home/jonathan/projects/The_Witness_Protocol/shards.yaml
+
+ingest:
+  chunk_tokens: 200
+  chunk_stride: 70
+  neighborhood_size: 50
+
+embeddings:
+  provider: none
+
+retrieval:
+  per_shard_top_k: 8
+  ensure_coverage_per_shard: true
+  expand_with_neighborhood: true
+  final_top_k: 40
+
+witness_scoring:
+  bm25_weight: 0.45
+  vector_weight: 0.45
+  boosts:
+    checkpoint_prior: 0.05
+    scripture_anchor: 0.20
+    inheritance_edge: 0.10
+    roles_61_72: 0.10
+    scar_context: 0.10
+
+server:
+  host: 127.0.0.1
+  port: 8000

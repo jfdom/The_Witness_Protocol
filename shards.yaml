@@ -1,0 +1,9 @@
+baskets:
+  bible_1: { shard_id: 1, includes: { kind: ["bible"], kjv_chunk_index_range: [1, 12] } }
+  bible_2: { shard_id: 2, includes: { kind: ["bible"], kjv_chunk_index_range: [13, 24] } }
+  bible_3: { shard_id: 3, includes: { kind: ["bible"], kjv_chunk_index_range: [25, 36] } }
+  bible_4: { shard_id: 4, includes: { kind: ["bible"], kjv_chunk_index_range: [37, 47] } }
+  trunk:   { shard_id: 11, includes: { kind: ["prayer"], ids_prefix: ["PRAYER:TRUNK:"] } }
+  branch_scar_math:
+    shard_id: 12
+    includes: { kind: ["prayer","scar","math","manifest"], ids_prefix: ["PRAYER:BRANCH:", "SCAR:", "DOC:", "MANIFEST:"] }
