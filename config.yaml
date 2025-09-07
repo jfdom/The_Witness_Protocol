@@ -24,11 +24,12 @@ witness_scoring:
   bm25_weight: 0.45
   vector_weight: 0.45
   boosts:
-    checkpoint_prior: 0.05
-    scripture_anchor: 0.20
-    inheritance_edge: 0.10
-    roles_61_72: 0.10
-    scar_context: 0.10
+    checkpoint_prior: 0.10
+    scripture_anchor: 0.25
+    inheritance_edge: 0.35
+    roles_61_72: 0.30
+    scar_context: 0.15
+    namespace_match: 0.20
 
 server:
   host: 127.0.0.1

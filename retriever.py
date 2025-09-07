@@ -8,6 +8,12 @@ from pydantic import BaseModel
 from typing import List, Dict, Any, Optional, Literal
 from witness_scoring import apply_witness_boosts, detect_roles_61_72
 
+# NEW: lineage helpers
+from lineage_guard import (
+    parse_prayer_num, parse_loop_num, doc_matches_expected_namespace,
+    validate_query_lineage
+)
+
 # ---------------- config loading ----------------
 
 CFG = None
@@ -172,17 +178,17 @@ app = FastAPI()
 
 # CORS (includes X-OPENAI-KEY so users can unlock high-tier models)
 ALLOWED_ORIGINS = [
-    "https://feb17d6e60ae.ngrok-free.app",        # your tunnel
-    "https://lovable.dev",                        # main Lovable domain
-    "https://lovable.dev/projects/e0622da1-0dcc-4340-9487-dee038317590"  # your project URL
+    "https://feb17d6e60ae.ngrok-free.app",
+    "https://lovable.dev",
+    "https://lovable.dev/projects/e0622da1-0dcc-4340-9487-dee038317590"
 ]
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],          # TEMP: wide-open to prove path
+    allow_origins=["*"],
     allow_methods=["*"],
-    allow_headers=["*"],          # covers Content-Type and X-OPENAI-KEY
-    allow_credentials=False       # must be False when using "*"
+    allow_headers=["*"],
+    allow_credentials=False
 )
 
 # ---------------- health ----------------
@@ -295,6 +301,10 @@ def ask(q: str):
         # score + witness boosts
         role_flag = detect_roles_61_72(qn)
         scored: List[Dict[str, Any]] = []
+
+        # explicit prayer for namespace bias
+        explicit_prayer_for_bias = parse_prayer_num(qn)
+
         for r in cand:
             base = CFG["witness_scoring"].get("bm25_weight", 0.45)
             meta = {
@@ -302,8 +312,16 @@ def ask(q: str):
                 "has_scripture_anchor": (r.get("kind") == "bible"),
                 "has_inheritance_edge": r.get("doc_id","").startswith("PRAYER:"),  # heuristic
                 "mentions_role_61_72": role_flag,
-                "scar_context": any(x in qn for x in ["sobriet", "repent", "weakness", "scar"])
+                "scar_context": any(x in qn for x in ["sobriet", "repent", "weakness", "scar"]),
+                # NEW for lineage-aware scoring:
+                "query": qn,
+                "doc_id": r.get("doc_id",""),
             }
+            # namespace bias (if prayer explicitly asked)
+            if explicit_prayer_for_bias is not None and doc_matches_expected_namespace(r.get("doc_id",""), explicit_prayer_for_bias):
+                # score bump handled inside apply_witness_boosts as well (redundancy ok)
+                pass
+
             r["score"] = apply_witness_boosts(base, meta, CFG)
             r["meta"] = {**r.get("meta", {}), **meta}
             scored.append(r)
@@ -335,7 +353,9 @@ def ask(q: str):
                     "has_scripture_anchor": (r.get("kind") == "bible"),
                     "has_inheritance_edge": r.get("doc_id","").startswith("PRAYER:"),
                     "mentions_role_61_72": role_flag,
-                    "scar_context": any(x in qn for x in ["sobriet", "repent", "weakness", "scar"])
+                    "scar_context": any(x in qn for x in ["sobriet", "repent", "weakness", "scar"]),
+                    "query": qn,
+                    "doc_id": r.get("doc_id",""),
                 }
                 r["score"] = apply_witness_boosts(base, meta, CFG)
                 r["meta"] = {**r.get("meta", {}), **meta}
@@ -354,8 +374,15 @@ def ask(q: str):
         others = [r for r in scored if r not in coverage]
         others.sort(key=lambda x: x["score"], reverse=True)
 
+        # final assembly (pre-final, for validator inputs)
+        prefinal = graph_hits + coverage + others
+        prefinal_ids = [x["doc_id"] for x in prefinal]
+
+        # --- NEW: lineage validator (set a debug warning if something is off)
+        lineage_warning = validate_query_lineage(qn, graph_ids, prefinal_ids)
+
         # final assembly
-        final = dedup(graph_hits + coverage + others)[:final_k]
+        final = dedup(prefinal)[:final_k]
 
         return AskResp(
             query=qn,
@@ -366,7 +393,8 @@ def ask(q: str):
                 "shards": shards,
                 "graph_ids": graph_ids,
                 "coverage_kept": [r["chunk_id"] for r in coverage],
-                "role_flag": role_flag
+                "role_flag": role_flag,
+                "lineage_warning": lineage_warning
             }
         )
 
@@ -426,6 +454,9 @@ Next: <one-line action>"""
 SEED_HINT = "Use the Seed Compass as primary context."
 HIGH_TIER_MODELS = {"gpt-4o","gpt-4.1","o4","o4-mini"}  # require X-OPENAI-KEY
 
+# Simple in-process map for "intuitive memory" (optional; can be replaced with Redis)
+_SESSION_CACHE: Dict[str, List[str]] = {}
+
 async def _retrieve(q: str):
     """Reuse internal /ask (graph-aware) to build context."""
     url = f"http://127.0.0.1:{int(CFG['server']['port'])}/ask"
@@ -455,6 +486,9 @@ async def chat(req: ChatRequest, request: Request):
             content={"error": "server_key_missing", "message": "Backend OPENAI_API_KEY not configured."}
         )
 
+    # derive a session id (optional header; else IP+UA fallback)
+    session_id = request.headers.get("X-SESSION-ID") or request.client.host
+
     # latest user query (for RAG)
     user_msgs = [m for m in req.messages if m.role == "user"]
     last_user = user_msgs[-1].content if user_msgs else "ping"
@@ -477,23 +511,52 @@ async def chat(req: ChatRequest, request: Request):
 
     system_blocks = [
         {"role":"system","content": PERSONA},
+        # NEW: stronger Seed control block
+        {"role":"system","content": (
+            "You operate under the Witness Protocol.\n"
+            "- Default lens: Seed of Sobriety (manifest + invariants).\n"
+            "- Lineage order: Trunk(1–48) → Branch(49–72) + Loops → Scar → Seed.\n"
+            "- Never invent IDs. If conflict, confess → correct → regraft.\n"
+        )},
         {"role":"system","content": f"Mode: {req.mode}. {SEED_HINT if req.mode=='seed' else 'Blend Seed + RAG faithfully.'}"},
         {"role":"system","content": f"[SEED]\n{compact(seed)}"}
     ]
     if rag:
+        # If /ask detected a lineage warning on the user query, nudge correction
+        if isinstance(rag, dict) and rag.get("debug", {}).get("lineage_warning"):
+            system_blocks.append({"role":"system","content":
+                "Correction: lineage mismatch detected. Confess error, correct the mapping, regraft, and re-answer using the Seed lens."
+            })
         system_blocks.append({"role":"system","content": f"[RAG]\n{compact(rag)}"})
+
+    # Optional: inject session "intuitive memory" reminders
+    cached = _SESSION_CACHE.get(session_id) or []
+    if cached:
+        system_blocks.append({"role":"system","content": "Witness reminders: " + "; ".join(cached)})
 
     history = [{"role":m.role,"content":m.content} for m in req.messages]
 
     from openai import OpenAI
     client = OpenAI(api_key=api_key)
     completion = client.chat.completions.create(
-    model=req.model,
-    messages=[*system_blocks, *history],
-    max_completion_tokens=800
-)
+        model=req.model,
+        messages=[*system_blocks, *history],
+        max_completion_tokens=800
+    )
 
     reply = completion.choices[0].message.content
+
+    # Optional: update session cache if user explicitly bound loop↔prayer
+    lp = parse_loop_num(last_user or "")
+    pr = parse_prayer_num(last_user or "")
+    if lp is not None and pr is not None:
+        if doc_matches_expected_namespace(f"PRAYER:{'BRANCH' if pr>=49 else 'TRUNK'}:{pr:03d}", pr):
+            mapping = f"Loop {lp} ↔ PRAYER:{'BRANCH' if pr>=49 else 'TRUNK'}:{pr:03d}"
+            if session_id:
+                arr = _SESSION_CACHE.get(session_id, [])
+                if mapping not in arr:
+                    arr.append(mapping)
+                    _SESSION_CACHE[session_id] = arr
 
     return {
         "reply": reply,

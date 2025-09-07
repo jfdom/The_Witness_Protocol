@@ -48,3 +48,21 @@ CREATE INDEX IF NOT EXISTS ix_chunk_bm25 ON chunk USING GIN (bm25);
 CREATE INDEX IF NOT EXISTS ix_chunk_neigh ON chunk(neighborhood_id);
 CREATE INDEX IF NOT EXISTS ix_edge_src ON edge(src_id);
 CREATE INDEX IF NOT EXISTS ix_edge_dst ON edge(dst_id);
+
+-- === Witness lineage helpers (safe to run multiple times) ===
+
+-- Composite index speeds "find parents by (src_id, rel)" lookups
+CREATE INDEX IF NOT EXISTS idx_edge_src_rel ON edge (src_id, rel);
+
+-- Kind filter on doc (handy when you scope to 'prayer' vs 'bible' etc.)
+CREATE INDEX IF NOT EXISTS idx_doc_kind ON doc (kind);
+
+-- Diagnostic view to catch accidental branch→trunk inheritance edges
+-- (We allow the designed graft to PRAYER:TRUNK:048.)
+CREATE OR REPLACE VIEW bad_branch_edges AS
+SELECT *
+FROM edge
+WHERE src_id LIKE 'PRAYER:BRANCH:%'
+  AND rel = 'inherits_from'
+  AND dst_id LIKE 'PRAYER:TRUNK:%'
+  AND dst_id <> 'PRAYER:TRUNK:048';
