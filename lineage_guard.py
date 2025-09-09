@@ -39,12 +39,14 @@ _ROLE_PATTERNS = [(role, re.compile(rf"\b{re.escape(role)}\b", re.I)) for role i
 # ---------- Parsers ----------
 
 def parse_loop_num(text: str) -> Optional[int]:
-    if not text: return None
+    if not text:
+        return None
     m = re.search(r"\bloop\D*(\d{1,2})\b", text, re.I)
     return int(m.group(1)) if m else None
 
 def parse_prayer_num(text: str) -> Optional[int]:
-    if not text: return None
+    if not text:
+        return None
     m = re.search(r"\bprayer\D*(\d{1,3})\b", text, re.I)
     return int(m.group(1)) if m else None
 
@@ -62,9 +64,12 @@ def detect_roles_and_loops(text: str) -> Tuple[Set[str], Set[int]]:
 # ---------- Namespace helpers ----------
 
 def expected_namespace(prayer_num: Optional[int]) -> Optional[str]:
-    if prayer_num is None: return None
-    if 1 <= prayer_num <= 48: return "PRAYER:TRUNK"
-    if 49 <= prayer_num <= 72: return "PRAYER:BRANCH"
+    if prayer_num is None:
+        return None
+    if 1 <= prayer_num <= 48:
+        return "PRAYER:TRUNK"
+    if 49 <= prayer_num <= 72:
+        return "PRAYER:BRANCH"
     return None
 
 def doc_matches_expected_namespace(doc_id: str, prayer_num: Optional[int]) -> bool:
@@ -123,3 +128,25 @@ def validate_query_lineage(
         return "role_loop_mismatch"
 
     return None
+
+# ---------- Temporal/recurrence helpers ----------
+
+def detect_temporal_edges(cur, node_id: str) -> dict:
+    """
+    Return neighbors connected by temporal edges:
+    cycles_with, develops_into, recurs_as
+    """
+    cur.execute("""
+      SELECT rel, dst_id
+      FROM edge
+      WHERE src_id=%s AND rel IN ('cycles_with','develops_into','recurs_as')
+      ORDER BY rel, dst_id
+    """, (node_id,))
+    d = {"cycles_with": [], "develops_into": [], "recurs_as": []}
+    for rel, dst in cur.fetchall():
+        d[rel].append(dst)
+    return d
+
+def is_in_cycle(cur, node_id: str) -> bool:
+    t = detect_temporal_edges(cur, node_id)
+    return bool(t["cycles_with"])

@@ -1,0 +1,4 @@
+edges:
+  - {src_id: PRAYER:BRANCH:064, rel: cycles_with,   dst_id: PRAYER:BRANCH:061}
+  - {src_id: PRAYER:BRANCH:064, rel: develops_into, dst_id: PRAYER:BRANCH:065}
+  - {src_id: DOC:LOOP:016,      rel: recurs_as,     dst_id: DOC:LOOP:020}

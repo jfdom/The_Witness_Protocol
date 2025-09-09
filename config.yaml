@@ -16,6 +16,7 @@ embeddings:
 
 retrieval:
   per_shard_top_k: 8
+  dense_top_k: 20       # NEW
   ensure_coverage_per_shard: true
   expand_with_neighborhood: true
   final_top_k: 40
